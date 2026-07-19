@@ -6,11 +6,36 @@
 #include <mgba/internal/gba/io.h>
 
 #include <mgba/internal/arm/macros.h>
+#include <mgba/internal/arm/arm.h>
 #include <mgba/internal/gba/dma.h>
 #include <mgba/internal/gba/gba.h>
 #include <mgba/internal/gba/serialize.h>
 
 mLOG_DEFINE_CATEGORY(GBA_IO, "GBA I/O", "gba.io");
+
+#if defined(__GNUC__)
+__attribute__((weak)) void lubanGbaSioRecordReadRegister(uint32_t address, uint16_t value, int mode,
+	uint32_t pc, int executionMode);
+__attribute__((weak)) void lubanGbaSioSetCpuContext(uint32_t pc, int executionMode);
+#else
+void lubanGbaSioRecordReadRegister(uint32_t address, uint16_t value, int mode,
+	uint32_t pc, int executionMode);
+void lubanGbaSioSetCpuContext(uint32_t pc, int executionMode);
+#endif
+
+static uint32_t lubanGbaIoCpuPc(const struct GBA* gba) {
+	if (!gba || !gba->cpu) {
+		return 0;
+	}
+	return gba->cpu->gprs[ARM_PC];
+}
+
+static int lubanGbaIoCpuExecutionMode(const struct GBA* gba) {
+	if (!gba || !gba->cpu) {
+		return -1;
+	}
+	return gba->cpu->executionMode;
+}
 
 const char* const GBAIORegisterNames[] = {
 	// Video
@@ -478,6 +503,9 @@ void GBAIOWrite(struct GBA* gba, uint32_t address, uint16_t value) {
 	// SIO
 	case GBA_REG_SIOCNT:
 		value &= 0x7FFF;
+		if (lubanGbaSioSetCpuContext) {
+			lubanGbaSioSetCpuContext(lubanGbaIoCpuPc(gba), lubanGbaIoCpuExecutionMode(gba));
+		}
 		GBASIOWriteSIOCNT(&gba->sio, value);
 		break;
 	case GBA_REG_RCNT:
@@ -495,6 +523,9 @@ void GBAIOWrite(struct GBA* gba, uint32_t address, uint16_t value) {
 	case GBA_REG_JOYSTAT:
 	case GBA_REG_JOY_RECV_LO:
 	case GBA_REG_JOY_RECV_HI:
+		if (lubanGbaSioSetCpuContext) {
+			lubanGbaSioSetCpuContext(lubanGbaIoCpuPc(gba), lubanGbaIoCpuExecutionMode(gba));
+		}
 		value = GBASIOWriteRegister(&gba->sio, address, value);
 		break;
 
@@ -818,8 +849,16 @@ uint16_t GBAIORead(struct GBA* gba, uint32_t address) {
 		}
 		break;
 	case GBA_REG_SIOCNT:
+		if (lubanGbaSioRecordReadRegister) {
+			lubanGbaSioRecordReadRegister(address, gba->sio.siocnt, gba->sio.mode,
+				lubanGbaIoCpuPc(gba), lubanGbaIoCpuExecutionMode(gba));
+		}
 		return gba->sio.siocnt;
 	case GBA_REG_RCNT:
+		if (lubanGbaSioRecordReadRegister) {
+			lubanGbaSioRecordReadRegister(address, gba->sio.rcnt, gba->sio.mode,
+				lubanGbaIoCpuPc(gba), lubanGbaIoCpuExecutionMode(gba));
+		}
 		return gba->sio.rcnt;
 
 	case GBA_REG_BG0HOFS:
@@ -996,7 +1035,24 @@ uint16_t GBAIORead(struct GBA* gba, uint32_t address) {
 		mLOG(GBA_IO, GAME_ERROR, "Read from unused I/O register: %03X", address);
 		return GBALoadBad(gba->cpu);
 	}
-	return gba->memory.io[address >> 1];
+	uint16_t value = gba->memory.io[address >> 1];
+	switch (address) {
+	case GBA_REG_SIOMULTI0:
+	case GBA_REG_SIOMULTI1:
+	case GBA_REG_SIOMULTI2:
+	case GBA_REG_SIOMULTI3:
+	case GBA_REG_SIOMLT_SEND:
+	case GBA_REG_JOYCNT:
+	case GBA_REG_JOYSTAT:
+		if (lubanGbaSioRecordReadRegister) {
+			lubanGbaSioRecordReadRegister(address, value, gba->sio.mode,
+				lubanGbaIoCpuPc(gba), lubanGbaIoCpuExecutionMode(gba));
+		}
+		break;
+	default:
+		break;
+	}
+	return value;
 }
 
 void GBAIOSerialize(struct GBA* gba, struct GBASerializedState* state) {

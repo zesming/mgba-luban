@@ -11,6 +11,32 @@
 
 mLOG_DEFINE_CATEGORY(GBA_SIO, "GBA Serial I/O", "gba.sio");
 
+#if defined(__GNUC__)
+__attribute__((weak)) void lubanGbaSioRecordWriteSIOCNTEntry(uint16_t rawValue, uint16_t normalizedValue,
+	int mode, int deviceId, int connectedDevices, int previousBusy, int wouldStart,
+	uint32_t pc, int executionMode);
+__attribute__((weak)) void lubanGbaSioRecordWriteSIOMLTSend(uint16_t value, int mode, uint32_t pc, int executionMode);
+__attribute__((weak)) void lubanGbaSioGetCpuContext(uint32_t* pc, int* executionMode);
+#else
+void lubanGbaSioRecordWriteSIOCNTEntry(uint16_t rawValue, uint16_t normalizedValue,
+	int mode, int deviceId, int connectedDevices, int previousBusy, int wouldStart,
+	uint32_t pc, int executionMode);
+void lubanGbaSioRecordWriteSIOMLTSend(uint16_t value, int mode, uint32_t pc, int executionMode);
+void lubanGbaSioGetCpuContext(uint32_t* pc, int* executionMode);
+#endif
+
+static void lubanGbaSioCurrentCpuContext(uint32_t* pc, int* executionMode) {
+	if (pc) {
+		*pc = 0;
+	}
+	if (executionMode) {
+		*executionMode = -1;
+	}
+	if (lubanGbaSioGetCpuContext) {
+		lubanGbaSioGetCpuContext(pc, executionMode);
+	}
+}
+
 static const int GBASIOCyclesPerTransfer[4][MAX_GBAS] = {
 	{ 31976, 63427, 94884, 125829 },
 	{ 8378, 16241, 24104, 31457 },
@@ -156,6 +182,7 @@ static void _startTransfer(struct GBASIO* sio) {
 }
 
 void GBASIOWriteSIOCNT(struct GBASIO* sio, uint16_t value) {
+	uint16_t rawValue = value;
 	if ((value ^ sio->siocnt) & 0x3000) {
 		sio->siocnt = value & 0x3000;
 		_switchMode(sio);
@@ -180,6 +207,15 @@ void GBASIOWriteSIOCNT(struct GBASIO* sio, uint16_t value) {
 		value = GBASIOMultiplayerSetSlave(value, id || !connected);
 		value = GBASIOMultiplayerSetId(value, id);
 		value |= sio->siocnt & 0x00FC;
+		int previousBusy = GBASIOMultiplayerIsBusy(sio->siocnt) ? 1 : 0;
+		int wouldStart = GBASIOMultiplayerIsBusy(value) && !previousBusy && !id;
+		if (lubanGbaSioRecordWriteSIOCNTEntry) {
+			uint32_t pc = 0;
+			int executionMode = -1;
+			lubanGbaSioCurrentCpuContext(&pc, &executionMode);
+			lubanGbaSioRecordWriteSIOCNTEntry(rawValue, value, sio->mode, id, connected,
+				previousBusy, wouldStart ? 1 : 0, pc, executionMode);
+		}
 
 		// SC appears to float in multi mode when not doing a transfer. While
 		// it does spike at the end of a transfer, it appears to die down after
@@ -204,16 +240,27 @@ void GBASIOWriteSIOCNT(struct GBASIO* sio, uint16_t value) {
 		}
 		break;
 	case GBA_SIO_NORMAL_8:
-	case GBA_SIO_NORMAL_32:
+	case GBA_SIO_NORMAL_32: {
+		int previousStart = GBASIONormalIsStart(sio->siocnt) ? 1 : 0;
+		int wouldStart = GBASIONormalIsStart(value) && !previousStart;
+		if (lubanGbaSioRecordWriteSIOCNTEntry) {
+			uint32_t pc = 0;
+			int executionMode = -1;
+			lubanGbaSioCurrentCpuContext(&pc, &executionMode);
+			lubanGbaSioRecordWriteSIOCNTEntry(rawValue, value, sio->mode, id, connected,
+				previousStart, wouldStart ? 1 : 0, pc, executionMode);
+		}
+
 		// This line is pulled up by the clock owner while the clock is idle.
 		// If there is no clock owner it's just hi-Z.
 		if (GBASIONormalGetSc(value)) {
 			sio->rcnt = GBASIORegisterRCNTFillSc(sio->rcnt);
 		}
-		if (GBASIONormalIsStart(value) && !GBASIONormalIsStart(sio->siocnt)) {
+		if (wouldStart) {
 			_startTransfer(sio);
 		}
 		break;
+	}
 	default:
 		// TODO
 		break;
@@ -311,6 +358,12 @@ uint16_t GBASIOWriteRegister(struct GBASIO* sio, uint32_t address, uint16_t valu
 		switch (address) {
 		case GBA_REG_SIOMLT_SEND:
 			mLOG(GBA_SIO, DEBUG, "MULTI %i write: SIOMLT_SEND <- %04X", id, value);
+			if (lubanGbaSioRecordWriteSIOMLTSend) {
+				uint32_t pc = 0;
+				int executionMode = -1;
+				lubanGbaSioCurrentCpuContext(&pc, &executionMode);
+				lubanGbaSioRecordWriteSIOMLTSend(value, sio->mode, pc, executionMode);
+			}
 			break;
 		case GBA_REG_JOYCNT:
 			mLOG(GBA_SIO, DEBUG, "MULTI %i write: JOYCNT (?) <- %04X", id, value);
