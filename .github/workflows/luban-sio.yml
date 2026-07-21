@@ -1,0 +1,33 @@
+name: LUBAN SIO
+
+on:
+  push:
+    branches:
+      - luban/gba-sio-diagnostics
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile modified GBA SIO sources
+        run: |
+          mkdir -p build/luban-sio
+          cc -std=c11 -Wall -Wextra \
+            -Werror=implicit-function-declaration -Werror=implicit-int -fwrapv \
+            -DM_CORE_GBA \
+            -Iinclude -Isrc -Isrc/third-party/inih \
+            -c src/gba/io.c -o build/luban-sio/io.o
+          cc -std=c11 -Wall -Wextra \
+            -Werror=implicit-function-declaration -Werror=implicit-int -fwrapv \
+            -DM_CORE_GBA \
+            -Iinclude -Isrc -Isrc/third-party/inih \
+            -c src/gba/sio.c -o build/luban-sio/sio.o
