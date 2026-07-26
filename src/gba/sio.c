@@ -16,12 +16,14 @@ __attribute__((weak)) void lubanGbaSioRecordWriteSIOCNTEntry(uint16_t rawValue, 
 	int mode, int deviceId, int connectedDevices, int previousBusy, int wouldStart,
 	uint32_t pc, int executionMode);
 __attribute__((weak)) void lubanGbaSioRecordWriteSIOMLTSend(uint16_t value, int mode, uint32_t pc, int executionMode);
+__attribute__((weak)) void lubanGbaLinkRecordWriteSIOMLTSend(uint16_t value);
 __attribute__((weak)) void lubanGbaSioGetCpuContext(uint32_t* pc, int* executionMode);
 #else
 void lubanGbaSioRecordWriteSIOCNTEntry(uint16_t rawValue, uint16_t normalizedValue,
 	int mode, int deviceId, int connectedDevices, int previousBusy, int wouldStart,
 	uint32_t pc, int executionMode);
 void lubanGbaSioRecordWriteSIOMLTSend(uint16_t value, int mode, uint32_t pc, int executionMode);
+void lubanGbaLinkRecordWriteSIOMLTSend(uint16_t value);
 void lubanGbaSioGetCpuContext(uint32_t* pc, int* executionMode);
 #endif
 
@@ -358,6 +360,9 @@ uint16_t GBASIOWriteRegister(struct GBASIO* sio, uint32_t address, uint16_t valu
 		switch (address) {
 		case GBA_REG_SIOMLT_SEND:
 			mLOG(GBA_SIO, DEBUG, "MULTI %i write: SIOMLT_SEND <- %04X", id, value);
+			if (lubanGbaLinkRecordWriteSIOMLTSend) {
+				lubanGbaLinkRecordWriteSIOMLTSend(value);
+			}
 			if (lubanGbaSioRecordWriteSIOMLTSend) {
 				uint32_t pc = 0;
 				int executionMode = -1;
